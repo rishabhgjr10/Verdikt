@@ -8,6 +8,7 @@ import { MostInterestedCard } from "@/components/MostInterested";
 import { PosterImage } from "@/components/PosterImage";
 import { MediaItem, MediaType, Verdict } from "@/types/media";
 import { mediaApi } from "@/lib/api";
+import { gameHref } from "@/lib/catalog-navigation";
 import {
   sanitizeImageUrl,
   sanitizeBackdropUrl,
@@ -37,6 +38,7 @@ import {
 // ── Verdict Configuration & Color Tokens ─────────────────────────────────────
 
 function getItemHref(item: MediaItem): string {
+  if (item.mediaType === "GAME") return gameHref(item.externalId || item.id);
   const isUuid =
     item.id &&
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(item.id);
@@ -88,8 +90,7 @@ type HeroKind = "MOVIE" | "SERIES" | "ANIME" | "BOOK" | "GAME";
 
 interface HeroSlide {
   kind: HeroKind;
-  /** null for the Games placeholder slide */
-  item: HeroItem | null;
+  item: HeroItem;
   badge: string;
 }
 
@@ -127,7 +128,7 @@ function HomeHero({
   const active = slides[current];
   const item = active.item;
   const isGame = active.kind === "GAME";
-  const verdict = item ? audienceVerdict(item) : null;
+  const verdict = isGame ? cardVerdict(item) : audienceVerdict(item);
   const meta = item
     ? [HERO_KIND_LABEL[active.kind], item.releaseYear, item.genres.slice(0, 2).join(", ")].filter(Boolean)
     : [];
@@ -142,10 +143,8 @@ function HomeHero({
         onFocus={() => setPaused(true)}
         onBlur={() => setPaused(false)}
         // Mouse shortcut only; keyboard and screen-reader users reach the same page through "Read Verdicts"
-        onClick={() => item && !isGame && router.push(getItemHref(item))}
-        className={`group w-full min-h-[460px] md:min-h-0 md:h-[500px] lg:h-[600px] relative z-10 bg-[#09090b] rounded-3xl overflow-hidden flex items-end md:items-center shadow-2xl border border-white/10 transition-transform duration-700 ease-out motion-reduce:transition-none ${
-          isGame ? "" : "cursor-pointer hover:scale-[1.015] motion-reduce:hover:scale-100"
-        }`}
+        onClick={() => router.push(getItemHref(item))}
+        className={`group w-full min-h-[460px] md:min-h-0 md:h-[500px] lg:h-[600px] relative z-10 bg-[#09090b] rounded-3xl overflow-hidden flex items-end md:items-center shadow-2xl border border-white/10 transition-transform duration-700 ease-out motion-reduce:transition-none cursor-pointer hover:scale-[1.015] motion-reduce:hover:scale-100`}
       >
         {/* Backgrounds stay mounted and crossfade */}
         {slides.map((s, i) => {
@@ -176,7 +175,6 @@ function HomeHero({
                   />
                 </>
               ) : (
-                // Games has no artwork yet: an abstract mesh of brand purple fading to emerald
                 <div className="absolute inset-0 z-0 bg-zinc-950 bg-radial-[ellipse_at_top_right] from-purple-900/40 via-[#09090b] to-emerald-900/20" />
               )}
             </div>
@@ -192,7 +190,7 @@ function HomeHero({
             {active.badge}
           </span>
           <h2 id="home-hero-title" className="text-3xl md:text-6xl font-black text-white leading-tight drop-shadow-xl line-clamp-2">
-            {item?.title ?? "Games"}
+            {item.title}
           </h2>
           {meta.length > 0 && (
             <p className="text-sm text-zinc-300 font-medium flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -204,18 +202,22 @@ function HomeHero({
               ))}
             </p>
           )}
-          {verdict && (
+          {verdict ? (
             <span
               className={`inline-flex items-center px-4 py-1.5 rounded-full border text-xs font-extrabold uppercase tracking-widest w-max my-1 md:my-2 ${HERO_VERDICT_PILL[verdict]}`}
-              title="Verdict from audience ratings"
+              title={isGame ? "Community verdict" : "Verdict from audience ratings"}
             >
               {VERDICT_CONFIG[verdict].label}
             </span>
-          )}
+          ) : isGame ? (
+            <span className="w-max rounded-full border border-white/15 bg-black/40 px-4 py-1.5 text-xs font-semibold text-zinc-200">
+              Not Rated Yet
+            </span>
+          ) : null}
           {item?.description && (
             <p className="text-sm md:text-base text-zinc-300 italic leading-relaxed line-clamp-2 max-w-xl">{item.description}</p>
           )}
-          {item && !isGame && (
+          {item && (
             <div className="flex items-center gap-2.5 md:gap-4 mt-2 md:mt-4">
               <Link
                 href={getItemHref(item)}
@@ -224,7 +226,7 @@ function HomeHero({
               >
                 Read Verdicts
               </Link>
-              {active.kind !== "BOOK" && (
+              {active.kind !== "BOOK" && (!isGame || item.trailerUrl) && (
                 <button
                   type="button"
                   onClick={(e) => {
@@ -241,14 +243,6 @@ function HomeHero({
             </div>
           )}
         </div>
-
-        {isGame && (
-          <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/40 backdrop-blur-md rounded-3xl">
-            <span className="px-6 py-3 bg-white/[0.08] border border-white/[0.1] rounded-full text-white font-bold tracking-widest uppercase shadow-2xl backdrop-saturate-150">
-              Games - Coming Soon
-            </span>
-          </div>
-        )}
 
         {count > 1 &&
           ([
@@ -269,7 +263,6 @@ function HomeHero({
             </button>
           ))}
 
-        {/* Dots sit above the Games overlay so the carousel can always be moved on */}
         {count > 1 && (
           <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3" role="group" aria-label="Choose featured title">
             {slides.map((s, i) => (
@@ -329,7 +322,7 @@ function PosterCard({ item }: { item: FeedItem }) {
         title={item.title}
         mediaType={item.mediaType}
         releaseYear={item.releaseYear}
-        className={`poster-lift ${item.mediaType === "BOOK" ? "shadow-lg" : ""}`}
+        className={`poster-lift ${item.mediaType === "BOOK" ? "shadow-lg" : item.mediaType === "GAME" ? "rounded-xl! ring-1 ring-white/10" : ""}`}
       >
         {/* Book covers are often near-white: an inner ring and soft inner shadow, drawn above the image, frame them */}
         {item.mediaType === "BOOK" && (
@@ -362,7 +355,7 @@ function PosterCard({ item }: { item: FeedItem }) {
                 </div>
               </>
             ) : (
-              <span className="text-[10px] font-semibold leading-none text-zinc-300">Not rated yet</span>
+              <span className="text-[10px] font-semibold leading-none text-zinc-300">{item.mediaType === "GAME" ? "Not Rated Yet" : "Not rated yet"}</span>
             )}
           </div>
         )}
@@ -377,7 +370,9 @@ function PosterCard({ item }: { item: FeedItem }) {
           {item.title}
         </p>
         <p className="text-xs text-zinc-500 leading-none">
-          {item.releaseYear || "2026"}
+          {item.mediaType === "GAME"
+            ? [item.releaseYear || "TBA", ...(item.platformsJson ?? []).slice(0, 2)].join(" • ")
+            : item.releaseYear || "2026"}
         </p>
       </div>
     </Link>
@@ -791,11 +786,11 @@ export default function HomePage() {
   const playTrailer = async (item: FeedItem, key: string) => {
     if (trailerLoadingKey) return;
     setTrailerLoadingKey(key);
-    const url = item.trailerUrl || (item.externalId ? await fetchTmdbTrailerUrl(item.mediaType, item.externalId) : null);
+    const url = item.trailerUrl || (item.externalId && item.mediaType !== "GAME" ? await fetchTmdbTrailerUrl(item.mediaType, item.externalId) : null);
     setTrailerLoadingKey(null);
     setTrailer({ title: item.title, url });
   };
-  // Hero carousel: today's top movie, series and anime (plus a book and the Games placeholder below)
+  // Hero carousel: today's top movie, series, anime, book and game
   const [heroTrending, setHeroTrending] = useState<{ movie: HeroItem | null; series: HeroItem | null; anime: HeroItem | null }>({
     movie: null,
     series: null,
@@ -809,12 +804,16 @@ export default function HomePage() {
   // ── Curated weekly shelves ──────────────────────────────────────────────────
   const [editorsPicks, setEditorsPicks] = useState<FeedItem[] | null>(null);
   const [worthReading, setWorthReading] = useState<FeedItem[] | null>(null);
+  const [topGames, setTopGames] = useState<FeedItem[] | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     fetchEditorsPicks()
       .catch(() => [] as FeedItem[])
       .then((items) => !cancelled && setEditorsPicks(items));
+    mediaApi.search("", "GAME")
+      .catch(() => [] as FeedItem[])
+      .then((items) => !cancelled && setTopGames(items));
     fetchWorthReadingBooks()
       .catch(() => [] as FeedItem[])
       .then((items) => !cancelled && setWorthReading(items));
@@ -861,12 +860,13 @@ export default function HomePage() {
 
   // Book reuses this week's first "Worth Your Time To Read" pick, so the hero adds no Google Books calls
   const firstBook = worthReading?.[0];
+  const firstGame = topGames?.[0];
   const heroCandidates: (HeroSlide | null | undefined)[] = [
     heroTrending.movie && { kind: "MOVIE", item: heroTrending.movie, badge: "🔥 #1 Trending Movie Today" },
     heroTrending.series && { kind: "SERIES", item: heroTrending.series, badge: "📺 #1 Trending Series Today" },
     heroTrending.anime && { kind: "ANIME", item: heroTrending.anime, badge: "✨ Trending Anime" },
     firstBook && { kind: "BOOK", item: { ...firstBook, genres: [] }, badge: "📚 Book Of The Week" },
-    { kind: "GAME", item: null, badge: "🎮 Games" },
+    firstGame && { kind: "GAME", item: { ...firstGame, genres: firstGame.genresJson ?? [] }, badge: "🎮 Must-Play Game" },
   ];
   const heroSlides = heroCandidates.filter((s): s is HeroSlide => Boolean(s));
 
@@ -981,6 +981,16 @@ export default function HomePage() {
                 <p className="text-zinc-500 font-medium">Curating top book verdicts — back shortly.</p>
               </div>
             }
+          />
+
+          <PosterShelf
+            title="Level Up — Must-Play Games"
+            items={topGames ?? []}
+            loading={topGames === null}
+            visibleCount={6}
+            skeletonCount={6}
+            gridClassName="catalog-poster-grid--games"
+            action={<Link href="/search?type=GAME" className="text-sm font-semibold text-violet-400 hover:text-violet-300">Browse Games</Link>}
           />
 
           {/* ── Streaming platforms (single shelf + dropdown) ── */}

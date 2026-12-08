@@ -18,10 +18,10 @@ interface StatusConfig {
 
 const presets: Record<StatusVariant, Omit<StatusConfig, "variant">> = {
   announcement: {
-    badge: "Upcoming Feature",
-    title: "🎮 Video Games Integration Coming Soon!",
+    badge: "New Category",
+    title: "🎮 Games Are Live",
     message:
-      "Movies, TV Shows, Anime, and Books are live! Games (IGDB) integration is currently in development and rolling out shortly.",
+      "Browse games, log what you’ve played, and draw a game in Blind Verdikt.",
   },
   operational: {
     badge: "System Status",

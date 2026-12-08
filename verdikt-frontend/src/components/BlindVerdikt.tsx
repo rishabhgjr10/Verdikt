@@ -12,6 +12,7 @@ import { VerdictBadge } from "@/components/VerdictBadge";
 import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
 import { collectionsApi, mediaApi, reviewApi, userMediaApi } from "@/lib/api";
+import { gameHref } from "@/lib/catalog-navigation";
 import { CURATED_WORTH_READING } from "@/lib/discovery";
 import {
   fetchTmdbHeroDetails,
@@ -24,7 +25,7 @@ import {
 import { buildAuthHref } from "@/lib/auth-redirect";
 import { useFocusTrap } from "@/lib/use-focus-trap";
 import { useIsClient } from "@/lib/use-is-client";
-import { MediaType } from "@/types/media";
+import { MediaType, Verdict } from "@/types/media";
 
 const STORAGE_KEY = "verdikt_blind_draw_v1";
 const DAILY_DRAWS = 3;
@@ -34,12 +35,13 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** "normal" while an owner has switched back to regular limits (to test the 0/3 states) */
 const OWNER_MODE_KEY = "verdikt_blind_owner_mode";
 
-type DeckType = "MOVIE" | "SERIES" | "ANIME" | "BOOK";
+type DeckType = MediaType;
 const DECKS: { type: DeckType; label: string }[] = [
   { type: "MOVIE", label: "Movie" },
   { type: "SERIES", label: "Series" },
   { type: "ANIME", label: "Anime" },
   { type: "BOOK", label: "Book" },
+  { type: "GAME", label: "Games" },
 ];
 /** The audience is in India: this share of movie, series and book draws is made in India */
 const INDIA_SHARE = 0.7;
@@ -78,6 +80,9 @@ interface BlindCard {
   vote: number | null;
   runtime: number | null;
   people: string[];
+  platforms?: string[];
+  consensus?: Verdict | null;
+  trailerUrl?: string | null;
   genres: string[];
   href: string;
   drawnAt: number;
@@ -168,6 +173,40 @@ function afterDeal(card: BlindCard, replacing?: string, unlimited = false) {
 const pickRandom = <T,>(items: T[]) => items[Math.floor(Math.random() * items.length)];
 
 async function drawCard(type: DeckType, seen: Set<string>): Promise<BlindCard | null> {
+  if (type === "GAME") {
+    for (let page = 1; page <= 5; page++) {
+      const games = await mediaApi.blindGames(page);
+      const pool = games.filter((game) =>
+        game.coverImage && (game.voteAverage ?? 0) >= 8 && (game.voteCount ?? 0) >= 100 &&
+        !seen.has(`GAME-${game.externalId}`)
+      );
+      const game = pickRandom(pool);
+      if (game) {
+        return {
+          key: `GAME-${game.externalId}`,
+          externalId: game.externalId,
+          type,
+          title: game.title,
+          year: game.releaseYear,
+          poster: game.coverImage,
+          overview: game.description,
+          vote: game.voteAverage ?? null,
+          consensus: game.consensus,
+          runtime: null,
+          people: game.creatorsJson ?? [],
+          platforms: game.platformsJson ?? [],
+          genres: game.genresJson ?? [],
+          trailerUrl: game.trailerUrl,
+          href: gameHref(game.externalId),
+          drawnAt: 0,
+          mediaId: game.id || undefined,
+        };
+      }
+      if (games.length < 50) break;
+    }
+    return null;
+  }
+
   const indiaFirst = Math.random() < INDIA_SHARE;
   if (type === "BOOK") {
     const pool = CURATED_WORTH_READING.filter((b) => b.coverImage && !seen.has(`BOOK-${b.externalId}`));
@@ -307,7 +346,7 @@ export function BlindVerdikt() {
   // The limits themselves still live in this browser: a testing convenience, not a privilege to protect.
   const isOwner = !!user?.blindVerdiktOwner;
   const unlimited = isClient && isOwner && !ownerNormalMode;
-  const deckLabel = DECKS.find((d) => d.type === deck)!.label;
+  const deckLabel = deck === "GAME" ? "Game" : DECKS.find((d) => d.type === deck)!.label;
   const categoryDraws = current.todayDraws.filter((d) => d.type === deck);
   const listView = categoryDraws.length > 1 && !focusKey && (showAll || current.remaining <= 0);
   const focused = listView
@@ -418,6 +457,14 @@ export function BlindVerdikt() {
     setTrailer(null);
     try {
       const skip = new Set([...current.seenIds, ...current.watchedIds, ...(reviewedKeys ?? [])]);
+      if (deck === "GAME" && user) {
+        const [lists, reviews] = await Promise.all([collectionsApi.list(), reviewApi.getByUserId(user.id)]);
+        const history = lists.find((list) => list.systemType === "WATCH_HISTORY");
+        const played = history ? (await collectionsApi.get(history.id)).items : [];
+        for (const item of [...played, ...reviews.flatMap((review) => review.mediaItem ? [review.mediaItem] : [])]) {
+          if (item.mediaType === "GAME") skip.add(`GAME-${item.externalId}`);
+        }
+      }
       if (replacing) skip.add(replacing);
       const next = await drawCard(deck, skip);
       if (!next) throw new Error("empty deck");
@@ -453,7 +500,7 @@ export function BlindVerdikt() {
         // Watching clears Watch Later on the server
         setLiveWatched((prev) => ({ ...prev, [card.key]: true }));
         setLiveLater((prev) => ({ ...prev, [card.key]: false }));
-        showToast("Added to your watched list", { detail: card.title, alert: { href: `/media/${mediaId}` } });
+        showToast(card.type === "GAME" ? "Marked as played" : "Added to your watched list", { detail: card.title, alert: { href: `/media/${mediaId}` } });
       } catch (err) {
         // Falls back to this device's list below; a 401 is the stored login outliving its 24h token
         showToast("Saved on this device", {
@@ -493,7 +540,7 @@ export function BlindVerdikt() {
         setLiveWatched((prev) => ({ ...prev, [card.key]: false }));
         setLiveLater((prev) => ({ ...prev, [card.key]: result.watchLater }));
         setLiveHasReview((prev) => ({ ...prev, [card.key]: false }));
-        showToast(card.type === "BOOK" ? "Marked as unread" : "Marked as unwatched", {
+        showToast(card.type === "BOOK" ? "Marked as unread" : card.type === "GAME" ? "Marked as unplayed" : "Marked as unwatched", {
           detail: result.deletedReview ? "Removed from Watch History. Your review was deleted." : "Removed from Watch History.",
         });
       }
@@ -589,7 +636,7 @@ export function BlindVerdikt() {
     setLoadingTrailer(true);
     setError(null);
     setNote(null);
-    const url = await fetchTmdbTrailerUrl(card.type, card.externalId);
+    const url = card.type === "GAME" ? card.trailerUrl : await fetchTmdbTrailerUrl(card.type, card.externalId);
     setLoadingTrailer(false);
     const id = url?.split("v=")[1]?.split("&")[0];
     if (id) setTrailer({ key: card.key, embed: `https://www.youtube.com/embed/${id}?autoplay=1&rel=0`, url: url! });
@@ -637,7 +684,7 @@ export function BlindVerdikt() {
             className={`${pillBase} border border-rose-500/40 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20 hover:border-rose-500/60 disabled:cursor-wait disabled:opacity-60 cursor-pointer`}
           >
             <Eye className="h-3.5 w-3.5" aria-hidden />
-            {marking ? "Saving…" : card.type === "BOOK" ? "Mark as Read" : "Mark as Watched"}
+            {marking ? "Saving…" : card.type === "BOOK" ? "Mark as Read" : card.type === "GAME" ? "Mark as Played" : "Mark as Watched"}
           </button>
         ) : (
           // Green once marked; clicking undoes it (the icon turns into "unwatch" on hover so the click isn't a surprise)
@@ -645,13 +692,13 @@ export function BlindVerdikt() {
             type="button"
             onClick={() => unmarkWatched(card)}
             disabled={marking}
-            aria-label={card.type === "BOOK" ? "Read. Mark as unread" : "Watched. Mark as unwatched"}
-            title={card.type === "BOOK" ? "Mark as unread" : "Mark as unwatched"}
+            aria-label={card.type === "BOOK" ? "Read. Mark as unread" : card.type === "GAME" ? "Played. Mark as unplayed" : "Watched. Mark as unwatched"}
+            title={card.type === "BOOK" ? "Mark as unread" : card.type === "GAME" ? "Mark as unplayed" : "Mark as unwatched"}
             className={`group/watched ${pillBase} border border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:border-rose-500/50 hover:bg-rose-500/10 hover:text-rose-300 disabled:cursor-wait disabled:opacity-60 cursor-pointer`}
           >
             <Check className="h-3.5 w-3.5 group-hover/watched:hidden" aria-hidden />
             <EyeOff className="hidden h-3.5 w-3.5 group-hover/watched:block" aria-hidden />
-            {marking ? "Saving…" : card.type === "BOOK" ? "Read" : "Watched"}
+            {marking ? "Saving…" : card.type === "BOOK" ? "Read" : card.type === "GAME" ? "Played" : "Watched"}
           </button>
         )}
         {watched && (
@@ -669,7 +716,7 @@ export function BlindVerdikt() {
             {user ? "Write a Verdikt" : "Sign in to write a Verdikt"}
           </button>
         )}
-        {card.type !== "BOOK" && (
+        {card.type !== "BOOK" && (card.type !== "GAME" || card.trailerUrl) && (
           <button
             type="button"
             onClick={() => watchTrailer(card)}
@@ -812,7 +859,7 @@ export function BlindVerdikt() {
                   </div>
                 )}
                 <p className="mt-1 text-xs text-zinc-400 md:text-sm">
-                  Can&apos;t decide what to watch or read? Pick a category and deal a high-rated random recommendation. You
+                  Can&apos;t decide what to watch, read, or play? Pick a category and deal a high-rated random recommendation. You
                   get 3 global draws every 24 hours across all media.
                 </p>
               </div>
@@ -846,12 +893,6 @@ export function BlindVerdikt() {
                     </button>
                   );
                 })}
-                <span
-                  aria-disabled="true"
-                  className="rounded-full border border-dashed border-white/10 px-3.5 py-1.5 text-xs font-semibold text-zinc-600"
-                >
-                  Games · Soon
-                </span>
               </div>
 
               {/* Table */}
@@ -943,7 +984,7 @@ export function BlindVerdikt() {
                     className="inline-flex items-center justify-center gap-2 rounded-full border border-emerald-400/50 bg-emerald-500/10 px-5 py-3 text-sm font-semibold text-emerald-100 backdrop-blur-md transition-all hover:border-emerald-300/70 hover:bg-emerald-500/20 disabled:cursor-wait disabled:opacity-60 cursor-pointer"
                   >
                     <Shuffle className="h-4 w-4" aria-hidden />
-                    Shuffle Free • Already Watched (
+                    {focused?.type === "GAME" ? "Already Played • Free Redraw" : "Shuffle Free • Already Watched"} (
                     {unlimited ? "∞" : `${current.watchedRedrawsRemaining}/${DAILY_REDRAWS}`} left)
                   </button>
                 ) : outOfDraws ? (
@@ -993,9 +1034,9 @@ export function BlindVerdikt() {
       <GlassConfirmDialog
         open={!!unwatchConfirm}
         layerClassName="z-[110]"
-        title={unwatchConfirm?.type === "BOOK" ? "Mark as unread?" : "Mark as unwatched?"}
+        title={unwatchConfirm?.type === "BOOK" ? "Mark as unread?" : unwatchConfirm?.type === "GAME" ? "Mark as unplayed?" : "Mark as unwatched?"}
         description="This also deletes the review you wrote for this title."
-        confirmLabel={unwatchConfirm?.type === "BOOK" ? "Mark as Unread" : "Mark as Unwatched"}
+        confirmLabel={unwatchConfirm?.type === "BOOK" ? "Mark as Unread" : unwatchConfirm?.type === "GAME" ? "Mark as Unplayed" : "Mark as Unwatched"}
         confirmVariant="danger"
         loading={marking}
         onConfirm={() => unwatchConfirm && unmarkWatched(unwatchConfirm, true)}
@@ -1048,17 +1089,26 @@ function Deck({ count, dealing }: { count: number; dealing: boolean }) {
   );
 }
 
-const Rating = ({ vote }: { vote: number }) => (
-  <>
-    <span className="inline-flex items-center gap-1 font-semibold text-amber-300 tabular-nums">
-      <Star className="h-3.5 w-3.5 fill-current" aria-hidden />
-      {vote.toFixed(1)}
-    </span>
-    <VerdictBadge verdict={voteToVerdict(vote)} size="sm" />
-  </>
-);
+function CardRating({ card }: { card: BlindCard }) {
+  const isGame = card.type === "GAME";
+  const verdict = isGame ? card.consensus : card.vote == null ? null : voteToVerdict(card.vote);
+  return (
+    <>
+      {card.vote != null && (
+        <span title={isGame ? "IGDB rating" : undefined} className="inline-flex items-center gap-1 font-semibold text-amber-300 tabular-nums">
+          <Star className="h-3.5 w-3.5 fill-current" aria-hidden />
+          {card.vote.toFixed(1)}
+        </span>
+      )}
+      {verdict ? <VerdictBadge verdict={verdict} size="sm" /> : isGame && (
+        <span className="rounded-full border border-white/15 px-2 py-0.5 text-xs text-zinc-300">Not Rated Yet</span>
+      )}
+    </>
+  );
+}
 
 function Dossier({ card, children }: { card: BlindCard; children?: React.ReactNode }) {
+  const peopleAndPlatforms = card.type === "GAME" ? [...new Set([...card.people, ...(card.platforms ?? [])])] : card.people;
   const meta = [card.year, card.runtime ? formatRuntime(card.runtime, card.type) : null].filter(Boolean);
   return (
     <div className="bv-reveal flex flex-col items-center gap-6 sm:flex-row sm:items-start">
@@ -1093,7 +1143,7 @@ function Dossier({ card, children }: { card: BlindCard; children?: React.ReactNo
               {m}
             </span>
           ))}
-          {card.vote !== null && <Rating vote={card.vote} />}
+          <CardRating card={card} />
         </div>
 
         <h3 className="mt-3 text-2xl font-black leading-tight text-white text-balance md:text-3xl">{card.title}</h3>
@@ -1102,9 +1152,9 @@ function Dossier({ card, children }: { card: BlindCard; children?: React.ReactNo
           <p className="mt-3 line-clamp-3 text-sm leading-relaxed text-zinc-300">{card.overview}</p>
         )}
 
-        {card.people.length > 0 && (
+        {peopleAndPlatforms.length > 0 && (
           <div className="mt-4 flex flex-wrap justify-center gap-1.5 sm:justify-start">
-            {card.people.map((name) => (
+            {peopleAndPlatforms.map((name) => (
               <span
                 key={name}
                 className="rounded-full border border-white/10 bg-white/[0.06] px-2.5 py-1 text-xs text-zinc-200"
@@ -1115,9 +1165,13 @@ function Dossier({ card, children }: { card: BlindCard; children?: React.ReactNo
           </div>
         )}
 
-        {card.genres.length > 0 && (
-          <p className="mt-3 text-xs text-zinc-500">{card.genres.join(" · ")}</p>
-        )}
+        {card.genres.length > 0 && (card.type === "GAME" ? (
+          <ul aria-label="Genres" className="mt-3 flex flex-wrap justify-center gap-1.5 sm:justify-start">
+            {card.genres.map((genre) => (
+              <li key={genre} className="rounded-md bg-white/[0.06] px-2 py-1 text-xs text-zinc-400">{genre}</li>
+            ))}
+          </ul>
+        ) : <p className="mt-3 text-xs text-zinc-500">{card.genres.join(" · ")}</p>)}
 
         {children && <div className="mt-4 flex justify-center sm:justify-start">{children}</div>}
       </div>
@@ -1167,7 +1221,7 @@ function PickList({
                   <span className="block truncate text-sm font-bold text-white">{card.title}</span>
                   <span className="mt-1 flex flex-wrap items-center gap-2 text-xs text-zinc-400">
                     {card.year && <span className="tabular-nums">{card.year}</span>}
-                    {card.vote !== null && <Rating vote={card.vote} />}
+                    <CardRating card={card} />
                   </span>
                   {card.overview && (
                     <span className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-zinc-400">{card.overview}</span>
@@ -1181,11 +1235,11 @@ function PickList({
                 {watched ? (
                   <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
                     <Check className="h-3 w-3" aria-hidden />
-                    Watched
+                    {card.type === "GAME" ? "Played" : "Watched"}
                   </span>
                 ) : (
                   <span className="rounded-full border border-white/10 px-2 py-0.5 text-[10px] font-semibold text-zinc-400">
-                    {card.type === "BOOK" ? "Unread • Ready to Read" : "Unwatched • Ready to Watch"}
+                    {card.type === "BOOK" ? "Unread • Ready to Read" : card.type === "GAME" ? "Unplayed • Ready to Play" : "Unwatched • Ready to Watch"}
                   </span>
                 )}
                 <button

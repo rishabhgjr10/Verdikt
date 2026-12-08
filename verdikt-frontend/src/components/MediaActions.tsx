@@ -39,6 +39,7 @@ const EMPTY_STATE: MediaUserState = { watched: false, watchLater: false, collect
 
 const LABELS = {
   default: { done: "Watched", mark: "Mark as Watched", undo: "Unwatch", later: "Watch Later", history: "Watch History", content: "Content" },
+  game: { done: "Played", mark: "Mark as Played", undo: "Mark as Unplayed", later: "Play Later", history: "Watch History", content: "Game" },
   book: { done: "Read", mark: "Mark as Read", undo: "Mark as Unread", later: "Read Later", history: "Reading History", content: "Book" },
 };
 
@@ -57,7 +58,7 @@ export function MediaActions({
   collectionLabel,
   onWatchedChange,
 }: MediaActionsProps) {
-  const t = mediaType === "BOOK" ? LABELS.book : LABELS.default;
+  const t = mediaType === "BOOK" ? LABELS.book : mediaType === "GAME" ? LABELS.game : LABELS.default;
   const { user, isLoading: authLoading, logout } = useAuth();
   const { showToast } = useToast();
   const requireAuth = useRequireAuth();

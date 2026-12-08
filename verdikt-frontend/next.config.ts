@@ -60,6 +60,7 @@ const nextConfig: NextConfig = {
         source: "/tmdb-api/:path*",
         destination: `https://api.themoviedb.org/3/:path*?api_key=${encodeURIComponent(TMDB_API_KEY)}`,
       },
+      { source: "/media/GAME/:id", destination: "/media/:id?type=GAME" },
       { source: "/tmdb-img/:path*", destination: "https://image.tmdb.org/:path*" },
       // Uploaded profile photos are stored as /avatars/<userId>?v=..., a same-origin path that works in every <img>
       { source: "/avatars/:userId", destination: `${API_BASE_URL}/avatars/:userId` },

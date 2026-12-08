@@ -92,8 +92,8 @@ export function voteToVerdict(vote: number): Verdict {
 }
 
 /** A card's verdict: the members' consensus from the API when someone has reviewed it, else the audience rule */
-export function cardVerdict(t: Parameters<typeof audienceVerdict>[0] & { consensus?: Verdict | null }, now = new Date()): Verdict | null {
-  return t.consensus ?? audienceVerdict(t, now);
+export function cardVerdict(t: Parameters<typeof audienceVerdict>[0] & { consensus?: Verdict | null; mediaType?: string }, now = new Date()): Verdict | null {
+  return t.consensus ?? (t.mediaType === "GAME" ? null : audienceVerdict(t, now));
 }
 
 /** Fewer votes than this and the average is noise (a 1991 cult film with a handful of 9s reads as Perfection) */

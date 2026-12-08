@@ -1,5 +1,6 @@
 package com.verdikt.api.service;
 
+import com.verdikt.api.MediaType;
 import com.verdikt.api.Verdict;
 import com.verdikt.api.dto.MediaItemDTO;
 import com.verdikt.api.repository.ReviewRepository;
@@ -43,18 +44,19 @@ public class ConsensusService {
     @Transactional(readOnly = true)
     public <T extends List<MediaItemDTO>> T attach(T items) {
         List<UUID> ids = items.stream().map(MediaItemDTO::getId).filter(Objects::nonNull).distinct().toList();
-        if (ids.isEmpty()) {
-            return items;
-        }
         Map<UUID, Map<Verdict, Long>> byMedia = new HashMap<>();
-        for (Object[] row : reviewRepository.countVerdictsByMedia(ids)) {
-            byMedia.computeIfAbsent((UUID) row[0], k -> new EnumMap<>(Verdict.class)).put((Verdict) row[1], (Long) row[2]);
+        if (!ids.isEmpty()) {
+            for (Object[] row : reviewRepository.countVerdictsByMedia(ids)) {
+                byMedia.computeIfAbsent((UUID) row[0], k -> new EnumMap<>(Verdict.class)).put((Verdict) row[1], (Long) row[2]);
+            }
         }
         for (MediaItemDTO item : items) {
             Map<Verdict, Long> counts = item.getId() == null ? null : byMedia.get(item.getId());
             if (counts != null) {
                 item.setConsensus(top(counts));
                 item.setReviewCount(counts.values().stream().mapToLong(Long::longValue).sum());
+            } else if (item.getMediaType() == MediaType.GAME) {
+                item.setReviewCount(0L);
             }
         }
         return items;

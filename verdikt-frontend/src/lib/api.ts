@@ -149,7 +149,7 @@ export const mediaApi = {
     page: number = 1,
     signal?: AbortSignal
   ): Promise<MediaItem[]> => {
-    const finalQuery = resolveSearchAlias(query);
+    const finalQuery = mediaType === "GAME" ? query : resolveSearchAlias(query);
     const response = await api.get<MediaItem[]>("/media/search", {
       params: { q: finalQuery, type: mediaType, page },
       signal,
@@ -167,6 +167,10 @@ export const mediaApi = {
     const fallbacks = fallbackSearchQueries(query);
     if (!fallbacks.length || hasRatedTitleMatch(items, query)) return items;
     return [...items, ...(await run(fallbacks))];
+  },
+  blindGames: async (page: number): Promise<MediaItem[]> => {
+    const response = await api.get<MediaItem[]>("/media/games/blind", { params: { page } });
+    return response.data;
   },
   getById: async (id: string): Promise<MediaItem> => {
     const response = await api.get<MediaItem>(`/media/${id}`);

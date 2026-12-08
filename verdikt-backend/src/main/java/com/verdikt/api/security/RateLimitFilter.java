@@ -46,7 +46,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
     static Limit limitFor(String method, String path) {
         if (path.startsWith("/api/auth/") && "POST".equals(method)) return AUTH;
         if (path.equals("/api/me/avatar") && "PUT".equals(method)) return UPLOAD;
-        if ("GET".equals(method) && (path.equals("/api/media/search") || path.startsWith("/api/media/external/"))) {
+        if ("GET".equals(method) && (path.equals("/api/media/search") || path.equals("/api/media/games/blind") || path.startsWith("/api/media/external/"))) {
             return PROVIDER;
         }
         if (path.startsWith("/api/") && !"GET".equals(method) && !"HEAD".equals(method) && !"OPTIONS".equals(method)) {

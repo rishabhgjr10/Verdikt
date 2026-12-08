@@ -18,7 +18,7 @@ import {
 } from "@/lib/tmdb";
 import { rankAndFilterSearchResults } from "@/lib/catalog-navigation";
 import { CURATED_POPULAR_BOOKS, CURATED_WORTH_READING } from "@/lib/discovery";
-import { Search, AlertCircle, Loader2, ChevronDown, Sparkles, Gamepad2 } from "lucide-react";
+import { Search, AlertCircle, Loader2, ChevronDown, Sparkles } from "lucide-react";
 
 /**
  * Browsing Books shows the editors' list: a blank Google Books "popular" query surfaces magazines and reference works
@@ -59,12 +59,18 @@ function SearchContent() {
   const fetchItems = useCallback(async (cat: NavMediaCategory, pageToFetch: number): Promise<MediaItem[]> => {
     const searchTerm = query.trim();
 
+    if (cat === "GAME") {
+      const games = await mediaApi.search(searchTerm, "GAME", pageToFetch);
+      return searchTerm ? rankAndFilterSearchResults(games, searchTerm) : games;
+    }
+
     // 1. If explicit search query is provided
     if (searchTerm) {
       // In text search mode, fetch across ALL categories so client-side filter chips have full counts
       const results = await mediaApi.searchTyped(searchTerm, pageToFetch);
-      const deduped = deduplicateMedia(results);
-      return rankAndFilterSearchResults(deduped, searchTerm);
+      const games = results.filter((item) => item.mediaType === "GAME");
+      const otherMedia = deduplicateMedia(results.filter((item) => item.mediaType !== "GAME"));
+      return rankAndFilterSearchResults([...otherMedia, ...games], searchTerm);
     }
 
     // 2. Browsing trending catalog when search input is blank
@@ -86,8 +92,6 @@ function SearchContent() {
           return deduplicateMedia([...mapped, ...backendAnime]);
         }
         return deduplicateFranchises(mapped);
-      } else if (cat === "GAME") {
-        return []; // Games aren't launched yet; the page shows a coming-soon state
       } else if (cat === "BOOK") {
         return CURATED_BOOKS;
       }
@@ -100,6 +104,7 @@ function SearchContent() {
   }, [query]);
 
   useEffect(() => {
+    let cancelled = false;
     async function loadResults() {
       setIsLoading(true);
       setError(null);
@@ -107,21 +112,24 @@ function SearchContent() {
       setHasMore(true);
 
       try {
-        const initialResults = await fetchItems(query.trim() ? "ALL" : browseCategory, 1);
+        const initialResults = await fetchItems(query.trim() && browseCategory !== "GAME" ? "ALL" : browseCategory, 1);
+        if (cancelled) return;
         setItems(initialResults);
-        // Books and Games browse fixed lists; "load more" would page into unfiltered provider results
-        if (initialResults.length === 0 || (!query.trim() && (browseCategory === "BOOK" || browseCategory === "GAME"))) {
+        if (initialResults.length === 0 || (!query.trim() && browseCategory === "BOOK") ||
+          (browseCategory === "GAME" && initialResults.length < 20)) {
           setHasMore(false);
         }
       } catch (err: unknown) {
+        if (cancelled) return;
         console.error("Search error", err);
         setError("Failed to fetch search results. Please check your connection.");
       } finally {
-        setIsLoading(false);
+        if (!cancelled) setIsLoading(false);
       }
     }
 
     loadResults();
+    return () => { cancelled = true; };
   }, [query, browseCategory, fetchItems]);
 
   const handleFilterChipClick = (type: NavMediaCategory) => {
@@ -276,14 +284,6 @@ function SearchContent() {
               </div>
             ))}
           </div>
-        ) : !query && browseCategory === "GAME" ? (
-          <div className="text-center py-20 bg-zinc-900/30 rounded-2xl border border-white/[0.06] max-w-lg mx-auto px-6">
-            <Gamepad2 className="w-12 h-12 text-purple-400/70 mx-auto mb-3" aria-hidden="true" />
-            <h3 className="text-base font-bold text-white">Games are coming soon</h3>
-            <p className="mt-1 text-sm text-zinc-400">
-              Verdicts for video games are on the way. Until then, try Movies, Series, Anime or Books.
-            </p>
-          </div>
         ) : displayedItems.length > 0 ? (
           <>
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
@@ -318,7 +318,7 @@ function SearchContent() {
         ) : (
           <div className="text-center py-20 bg-zinc-900/30 rounded-2xl border border-white/[0.06] max-w-lg mx-auto">
             <Search className="w-12 h-12 text-zinc-600 mx-auto mb-3" />
-            <h3 className="text-base font-bold text-white">No media items found</h3>
+            <h3 className="text-base font-bold text-white">{browseCategory === "GAME" ? "No matching games" : "No media items found"}</h3>
             <p className="mt-1 text-xs text-zinc-400">
               Try searching with different keywords or selecting another category filter.
             </p>

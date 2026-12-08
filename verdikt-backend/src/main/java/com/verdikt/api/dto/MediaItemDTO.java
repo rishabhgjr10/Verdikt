@@ -1,5 +1,6 @@
 package com.verdikt.api.dto;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.verdikt.api.MediaItem;
 import com.verdikt.api.MediaType;
 
@@ -22,12 +23,13 @@ public class MediaItemDTO {
     private List<String> creatorsJson;
     private List<String> genresJson;
     private List<String> platformsJson;
+    private List<String> publishersJson;
     private LocalDate releaseDate;
     /** Up to two cached rating sources (from media_items.ratings_json); never triggers provider calls. */
     private List<Map<String, Object>> topRatings;
-    /** TMDB vote_count / popularity, set only on live TMDB search results; used for client-side search ranking. */
+    /** Provider vote count used for client-side search ranking. */
     private Integer voteCount;
-    /** TMDB vote_average (0-10); the frontend turns it into a verdict with one shared rule */
+    /** Provider audience score on a 0-10 scale. */
     private Double voteAverage;
     /** Members' verdict (ConsensusService); null when nobody has reviewed the title */
     private com.verdikt.api.Verdict consensus;
@@ -150,6 +152,15 @@ public class MediaItemDTO {
         this.platformsJson = platformsJson;
     }
 
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public List<String> getPublishersJson() {
+        return publishersJson;
+    }
+
+    public void setPublishersJson(List<String> publishersJson) {
+        this.publishersJson = publishersJson;
+    }
+
     public LocalDate getReleaseDate() {
         return releaseDate;
     }
@@ -225,6 +236,7 @@ public class MediaItemDTO {
                 .platformsJson(entity.getPlatformsJson())
                 .releaseDate(entity.getReleaseDate())
                 .build();
+        dto.setPublishersJson(entity.getPublishersJson());
         dto.setVoteAverage(entity.getVoteAverage());
         dto.setVoteCount(entity.getVoteCount());
         if (entity.getRatingsJson() != null && !entity.getRatingsJson().isEmpty()) {

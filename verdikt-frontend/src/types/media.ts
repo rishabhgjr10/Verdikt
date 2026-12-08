@@ -13,9 +13,10 @@ export interface MediaItem {
   description: string | null;
   trailerUrl: string | null;
   creatorsJson: string[] | null;
+  publishersJson?: string[] | null;
   genresJson: string[] | null;
   platformsJson: string[] | null;
-  /** TMDB audience score (0-10) and vote count; turn them into a verdict with audienceVerdict() */
+  /** Audience score (0-10) and vote count from the title's external provider. */
   voteAverage?: number | null;
   voteCount?: number | null;
   releaseDate?: string | null;

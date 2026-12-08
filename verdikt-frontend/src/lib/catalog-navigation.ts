@@ -12,7 +12,7 @@ export function parseCatalogSearch(search: Record<string, unknown>): { type?: Me
 }
 export function activeCategory(pathname: string, type?: string) {
   if (pathname === '/') return undefined;
-  const currentType = pathname.startsWith('/media/external/') ? pathname.split('/')[3] : type;
+  const currentType = pathname.startsWith("/media/GAME/") ? "GAME" : pathname.startsWith("/media/external/") ? pathname.split("/")[3] : type;
   return categories.find(category => category.type === currentType)?.label;
 }
 
@@ -47,10 +47,28 @@ export function fallbackSearchQueries(rawQuery: string): string[] {
   return [...new Set(words.filter((w) => w.length >= 4))].sort((a, b) => b.length - a.length).slice(0, 3);
 }
 
-/** True when a rated movie/show matches the whole query; books and games carry no voteCount, so they never count. */
+const gameTitleKey = (title: string) => title.normalize("NFKD").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+
+function gameQueryKey(query: string) {
+  switch (gameTitleKey(query)) {
+    case "gtav":
+    case "gta5":
+    case "grandtheftauto5":
+      return "grandtheftautov";
+    case "rdr2":
+    case "reddeadredemptionii":
+      return "reddeadredemption2";
+    default:
+      return gameTitleKey(query);
+  }
+}
+
+export const gameHref = (id: string) => `/media/GAME/${encodeURIComponent(id)}`;
+
+/** True when a rated movie or show matches the whole query. */
 export function hasRatedTitleMatch(items: Searchable[], rawQuery: string): boolean {
   const qNorm = alnum(normalizeSearchQuery(resolveSearchAlias(rawQuery)));
-  return items.some((item) => (item.voteCount || 0) > 0 && alnum(item.title || "").includes(qNorm));
+  return items.some((item) => item.mediaType !== "GAME" && (item.voteCount || 0) > 0 && alnum(item.title || "").includes(qNorm));
 }
 
 type Searchable = {
@@ -61,19 +79,23 @@ type Searchable = {
   releaseYear?: number | string | null;
   coverImage?: string | null;
   voteCount?: number | null;
+  voteAverage?: number | null;
   popularity?: number | null;
 };
 
-function searchScore(item: Searchable, qNorm: string, qWordNorms: string[]): number {
-  const tNorm = alnum(item.title || "");
+function searchScore(item: Searchable, qNorm: string, qWordNorms: string[], gameQuery: string): number {
+  const isGame = item.mediaType === "GAME";
+  const title = item.title ?? "";
+  const tNorm = isGame ? gameTitleKey(title) : alnum(title);
+  const query = isGame ? gameQuery : qNorm;
   let score = 0;
-  if (tNorm === qNorm) score += 1000;
-  else if (tNorm.startsWith(qNorm)) score += 500;
-  else if (tNorm.includes(qNorm)) score += 200;
+  if (tNorm === query) score += 1000;
+  else if (tNorm.startsWith(query)) score += 500;
+  else if (tNorm.includes(query)) score += 200;
   // Partial credit when a misspelt word breaks the full match: "tarak mehta ka oolta chashma" still hits 4 words
   else score += 100 * qWordNorms.filter((w) => tNorm.includes(w)).length;
 
-  // TMDB vote_count/popularity from the backend; books and games have neither, so they rank on title match alone
+  // Provider votes and popularity help surface prominent titles across media types.
   const votes = item.voteCount || 0;
   score += Math.min(votes / 50, 600);
   score += Math.min((item.popularity || 0) * 2, 300);
@@ -105,6 +127,7 @@ export function rankAndFilterSearchResults<T extends Searchable>(items: T[], que
   if (!query || !query.trim()) return items;
   const q = normalizeSearchQuery(resolveSearchAlias(query)).toLowerCase();
   const qNorm = alnum(q);
+  const gameQuery = gameQueryKey(query);
   const qWords = q.split(/\s+/).filter(Boolean);
 
   const seen = new Set<string>();
@@ -113,6 +136,7 @@ export function rankAndFilterSearchResults<T extends Searchable>(items: T[], que
     if (seen.has(key)) return false;
     seen.add(key);
     const title = (item.title || "").toLowerCase();
+    if (item.mediaType === "GAME" && gameQuery && gameTitleKey(title).includes(gameQuery)) return true;
     if (qNorm && alnum(title).includes(qNorm)) return true;
     return qWords.some((word) => {
       const regex = new RegExp(`(^|[^a-z0-9])${escapeRegExp(word)}`, "i");
@@ -122,8 +146,15 @@ export function rankAndFilterSearchResults<T extends Searchable>(items: T[], que
 
   // Stable sort: equal scores keep the API's own popularity order
   const qWordNorms = qWords.map(alnum).filter((w) => w.length >= 3);
-  const scores = new Map(filtered.map((item) => [item, searchScore(item, qNorm, qWordNorms)]));
-  return filtered.sort((a, b) => scores.get(b)! - scores.get(a)!);
+  const scores = new Map(filtered.map((item) => [item, searchScore(item, qNorm, qWordNorms, gameQuery)]));
+  const ranked = filtered.sort((a, b) => scores.get(b)! - scores.get(a)!);
+  const games = ranked.filter((item) => item.mediaType === "GAME").sort((a, b) => {
+    const exact = (item: T) => Number(gameTitleKey(item.title ?? "") === gameQuery);
+    return exact(b) - exact(a)
+      || (b.voteCount ?? -1) - (a.voteCount ?? -1)
+      || (b.voteAverage ?? -1) - (a.voteAverage ?? -1);
+  }).values();
+  return ranked.map((item) => item.mediaType === "GAME" ? games.next().value! : item);
 }
 export function filterCatalog<T extends { type: MediaType; title: string }>(entries: T[], type?: MediaType, query = '') {
   const words = query.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(/\s+/).filter(Boolean);

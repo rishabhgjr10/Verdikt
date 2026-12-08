@@ -5,6 +5,7 @@ import com.verdikt.api.MediaType;
 import com.verdikt.api.dto.MediaItemDTO;
 import com.verdikt.api.exception.ResourceNotFoundException;
 import com.verdikt.api.repository.MediaItemRepository;
+import com.verdikt.api.service.external.IgdbService;
 import com.verdikt.api.service.external.UnifiedMediaSearchService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -104,6 +105,23 @@ public class MediaItemService {
             log.warn("Unified external search failed for query='{}': {}", q, e.getMessage());
         }
 
+        mergeProviderResults(results, externalResults);
+        if (!q.isBlank()) {
+            // Keep the other media in their original slots and order.
+            var games = results.stream().filter(item -> item.getMediaType() == MediaType.GAME)
+                    .sorted(IgdbService.searchOrder(q)).iterator();
+            results.replaceAll(item -> item.getMediaType() == MediaType.GAME ? games.next() : item);
+        }
+        return results;
+    }
+
+    public List<MediaItemDTO> blindGames(int page) {
+        List<MediaItemDTO> results = new ArrayList<>();
+        mergeProviderResults(results, unifiedMediaSearchService.blindGames(page));
+        return results;
+    }
+
+    private void mergeProviderResults(List<MediaItemDTO> results, List<MediaItemDTO> externalResults) {
         if (externalResults != null) {
             // One query for every provider result instead of one per result
             Map<String, List<MediaItem>> stored = Collections.emptyMap();
@@ -135,7 +153,9 @@ public class MediaItemService {
                               && local.getExternalId() != null
                               && local.getExternalId().equals(ext.getExternalId())
                               && local.getMediaType() == ext.getMediaType()).findFirst();
-                if (localMatch.isPresent()) {
+                if (localMatch.isPresent() && ext.getMediaType() == MediaType.GAME) {
+                    results.set(results.indexOf(localMatch.get()), ext);
+                } else if (localMatch.isPresent()) {
                     // Saved rows have no live popularity or score, so keep the provider's for ranking and the verdict
                     localMatch.get().setVoteCount(ext.getVoteCount());
                     localMatch.get().setVoteAverage(ext.getVoteAverage());
@@ -145,8 +165,6 @@ public class MediaItemService {
                 }
             }
         }
-
-        return results;
     }
 
     private static MediaType parseType(String filter) {
@@ -188,8 +206,9 @@ public class MediaItemService {
         if (item == null || !detailsBackfillAttempted.add(id)) {
             return;
         }
-        boolean wantsScore = item.getVoteAverage() == null && item.getMediaType() != MediaType.BOOK && item.getMediaType() != MediaType.GAME;
-        if (item.getReleaseDate() != null && !wantsScore) {
+        boolean wantsScore = item.getVoteAverage() == null && item.getMediaType() != MediaType.BOOK;
+        boolean wantsGameDetails = item.getMediaType() == MediaType.GAME && item.getPublishersJson() == null;
+        if (item.getReleaseDate() != null && !wantsScore && !wantsGameDetails) {
             return;
         }
         try {
@@ -205,6 +224,18 @@ public class MediaItemService {
             if (wantsScore && external.getVoteAverage() != null) {
                 item.setVoteAverage(external.getVoteAverage());
                 item.setVoteCount(external.getVoteCount());
+                changed = true;
+            }
+            if (wantsGameDetails && external.getPublishersJson() != null) {
+                item.setPublishersJson(external.getPublishersJson());
+                item.setCreatorsJson(external.getCreatorsJson());
+                item.setPlatformsJson(external.getPlatformsJson());
+                boolean liveArt = external.getCoverImage() != null && external.getCoverImage().startsWith("https://images.igdb.com/");
+                if (liveArt || item.getCoverImage() == null) item.setCoverImage(external.getCoverImage());
+                if (external.getBackdropImage() != null && (liveArt || item.getBackdropImage() == null)) {
+                    item.setBackdropImage(external.getBackdropImage());
+                }
+                if (item.getDescription() == null) item.setDescription(external.getDescription());
                 changed = true;
             }
             if (changed) {
@@ -300,6 +331,7 @@ public class MediaItemService {
                 .platformsJson(dto.getPlatformsJson() != null ? dto.getPlatformsJson() : new ArrayList<>())
                 .releaseDate(dto.getReleaseDate())
                 .build();
+        entity.setPublishersJson(dto.getPublishersJson());
         entity.setVoteAverage(dto.getVoteAverage());
         entity.setVoteCount(dto.getVoteCount());
 

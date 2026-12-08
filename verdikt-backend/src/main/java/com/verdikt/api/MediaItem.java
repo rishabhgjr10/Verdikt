@@ -71,6 +71,18 @@ public class MediaItem {
     @Column(name = "platforms_json", columnDefinition = "json")
     private List<String> platformsJson;
 
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "publishers_json", columnDefinition = "json")
+    private List<String> publishersJson;
+
+    public List<String> getPublishersJson() {
+        return publishersJson;
+    }
+
+    public void setPublishersJson(List<String> publishersJson) {
+        this.publishersJson = publishersJson;
+    }
+
     @Column(name = "release_date")
     private LocalDate releaseDate;
 
@@ -85,7 +97,7 @@ public class MediaItem {
     @Column(name = "ratings_fetched_at")
     private Instant ratingsFetchedAt;
 
-    /** TMDB vote_average / vote_count from the provider (never from client-sent details); null until known */
+    /** Vote average and count from the provider (never from client-sent details); null until known */
     @Column(name = "vote_average")
     private Double voteAverage;
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { audienceVerdict, MIN_VERDICT_VOTES } from '@/lib/tmdb';
+import { audienceVerdict, cardVerdict, MIN_VERDICT_VOTES } from '@/lib/tmdb';
 
 describe('audienceVerdict (the one verdict rule for every card)', () => {
   const now = new Date('2026-11-08T12:00:00Z');
@@ -18,6 +18,12 @@ describe('audienceVerdict (the one verdict rule for every card)', () => {
   it('gives no verdict to unreleased titles', () => {
     expect(audienceVerdict({ voteAverage: 9.0, voteCount: 0, releaseDate: '2026-12-18' }, now)).toBeNull();
     expect(audienceVerdict({ voteAverage: 9.0, voteCount: 500, releaseYear: 2027 }, now)).toBeNull();
+  });
+
+  it('uses only community verdicts for games', () => {
+    const game = { mediaType: 'GAME', voteAverage: 9.1, voteCount: 1000, releaseYear: 2022 };
+    expect(cardVerdict(game, now)).toBeNull();
+    expect(cardVerdict({ ...game, consensus: 'TIMEPASS' }, now)).toBe('TIMEPASS');
   });
 
   it('gives no verdict without a score', () => {

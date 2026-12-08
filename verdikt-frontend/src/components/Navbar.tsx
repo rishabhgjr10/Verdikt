@@ -16,7 +16,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/context/AuthContext";
 import { useNav } from "@/context/NavContext";
-import { categories, rankAndFilterSearchResults, type MediaType } from "@/lib/catalog-navigation";
+import { categories, gameHref, rankAndFilterSearchResults, type MediaType } from "@/lib/catalog-navigation";
 import { mediaApi } from "@/lib/api";
 import { MediaItem } from "@/types/media";
 import { PosterImage } from "@/components/PosterImage";
@@ -186,6 +186,7 @@ function settledRect(track: HTMLElement, index: number) {
 
 // Unsaved search results carry a TMDB id, which /media/[id] can't type; route those through the external importer
 const mediaHref = (item: MediaItem) =>
+  item.mediaType === "GAME" ? gameHref(item.externalId || item.id) :
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(item.id)
     ? `/media/${item.id}`
     : `/media/external/${item.mediaType}/${encodeURIComponent(item.externalId || item.id.replace(/^tmdb-/, ""))}`;
@@ -314,6 +315,8 @@ export function Navbar({
     currentCat = null;
   } else if (pathname === "/search") {
     currentCat = urlType && urlType !== "ALL" ? (urlType as MediaType) : null;
+  } else if (pathname.startsWith("/media/GAME/")) {
+    currentCat = "GAME";
   } else if (pathname.startsWith("/media/external/")) {
     const rawType = pathname.split("/")[3]?.toUpperCase();
     currentCat =

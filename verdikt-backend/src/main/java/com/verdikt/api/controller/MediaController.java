@@ -46,6 +46,11 @@ public class MediaController {
         }
     }
 
+    @GetMapping("/games/blind")
+    public ResponseEntity<List<MediaItemDTO>> blindGames(@RequestParam(defaultValue = "1") int page) {
+        return ResponseEntity.ok(consensusService.attach(mediaItemService.blindGames(page)));
+    }
+
     @GetMapping("/{id}")
     public ResponseEntity<MediaItemDTO> getById(@PathVariable UUID id) {
         mediaItemService.backfillMissingDetailsAsync(id);
@@ -59,6 +64,10 @@ public class MediaController {
             @PathVariable String externalId) {
         MediaType type = MediaType.valueOf(mediaType.toUpperCase());
         var entity = mediaItemService.getOrCreateMediaItem(externalId, type);
+        if (type == MediaType.GAME && entity.getPublishersJson() == null) {
+            mediaItemService.backfillMissingDetails(entity.getId());
+            return ResponseEntity.ok(consensusService.attach(mediaItemService.getMediaItemById(entity.getId())));
+        }
         return ResponseEntity.ok(consensusService.attach(MediaItemDTO.fromEntity(entity)));
     }
 }

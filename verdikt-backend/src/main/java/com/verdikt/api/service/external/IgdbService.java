@@ -7,25 +7,49 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.web.reactive.function.BodyInserters;
 import org.springframework.web.reactive.function.client.WebClient;
-import reactor.core.publisher.Mono;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
 
+import java.text.Normalizer;
+import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.Collections;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
+import java.util.stream.StreamSupport;
 
 @Service
 public class IgdbService {
 
     private static final Logger log = LoggerFactory.getLogger(IgdbService.class);
+    private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(4);
+    private static final Duration FEED_TTL = Duration.ofMinutes(5);
+    private static final int PAGE_SIZE = 20;
+    private static final int SEARCH_LIMIT = 400;
+    private static final int BLIND_PAGE_SIZE = 50;
+    private static final String FIELDS = "fields id,name,first_release_date,summary,storyline,cover.image_id,"
+            + "screenshots.image_id,videos.video_id,genres.name,platforms.name,platforms.abbreviation,"
+            + "involved_companies.company.name,involved_companies.developer,involved_companies.publisher,"
+            + "total_rating,total_rating_count; ";
+    private static final String GAME_TYPES = "cover != null & game_type = (0,8,9) & version_parent = null";
+    private static final Comparator<MediaItemDTO> AUDIENCE_ORDER = Comparator
+            .comparing(MediaItemDTO::getVoteCount, Comparator.nullsLast(Comparator.reverseOrder()))
+            .thenComparing(MediaItemDTO::getVoteAverage, Comparator.nullsLast(Comparator.reverseOrder()));
 
     private final WebClient webClient;
+    private final Map<String, FeedPage> feeds = new ConcurrentHashMap<>();
 
-    @Value("${verdikt.integrations.igdb.client-id:your-igdb-client-id-here}")
+    @Value("${verdikt.integrations.igdb.client-id:}")
     private String clientId;
 
-    @Value("${verdikt.integrations.igdb.client-secret:your-igdb-client-secret-here}")
+    @Value("${verdikt.integrations.igdb.client-secret:}")
     private String clientSecret;
 
     @Value("${verdikt.integrations.igdb.base-url:https://api.igdb.com/v4}")
@@ -33,45 +57,44 @@ public class IgdbService {
 
     private String cachedBearerToken;
     private Instant tokenExpiration = Instant.MIN;
+    private volatile Instant retryAfter = Instant.MIN;
+
+    private record FeedPage(JsonNode rows, Instant expiresAt) {}
 
     public IgdbService(WebClient webClient) {
         this.webClient = webClient;
     }
 
     private synchronized String getBearerToken() {
+        if (clientId == null || clientId.isBlank() || clientSecret == null || clientSecret.isBlank()
+                || Instant.now().isBefore(retryAfter)) {
+            return null;
+        }
         if (cachedBearerToken != null && Instant.now().isBefore(tokenExpiration)) {
             return cachedBearerToken;
         }
 
-        if (clientId == null || clientId.contains("your-") || clientSecret == null || clientSecret.contains("your-")) {
-            log.warn("IGDB client-id or client-secret not configured properly.");
-            return null;
-        }
-
         try {
-            String tokenUrl = "https://id.twitch.tv/oauth2/token?client_id=" + clientId
-                    + "&client_secret=" + clientSecret
-                    + "&grant_type=client_credentials";
-
             JsonNode response = webClient.post()
-                    .uri(tokenUrl)
+                    .uri("https://id.twitch.tv/oauth2/token")
+                    .body(BodyInserters.fromFormData("client_id", clientId)
+                            .with("client_secret", clientSecret)
+                            .with("grant_type", "client_credentials"))
                     .retrieve()
                     .bodyToMono(JsonNode.class)
-                    .onErrorResume(e -> {
-                        log.error("Failed to obtain Twitch OAuth token for IGDB: {}", e.getMessage());
-                        return Mono.empty();
-                    })
-                    .block();
+                    .block(REQUEST_TIMEOUT);
 
-            if (response != null && response.has("access_token")) {
-                cachedBearerToken = response.get("access_token").asText();
+            String token = response == null ? "" : response.path("access_token").asText();
+            if (!token.isBlank()) {
+                cachedBearerToken = token;
                 long expiresIn = response.path("expires_in").asLong(3600);
-                tokenExpiration = Instant.now().plusSeconds(expiresIn - 60);
+                tokenExpiration = Instant.now().plusSeconds(Math.max(0, expiresIn - 60));
                 return cachedBearerToken;
             }
-        } catch (Exception e) {
-            log.error("Exception fetching IGDB Bearer token", e);
+        } catch (RuntimeException e) {
+            log.warn("Twitch OAuth for IGDB failed ({})", e.getClass().getSimpleName());
         }
+        retryAfter = Instant.now().plusSeconds(30);
         return null;
     }
 
@@ -80,163 +103,174 @@ public class IgdbService {
     }
 
     public List<MediaItemDTO> searchGames(String query, int page) {
-        String token = getBearerToken();
-        if (token == null) {
-            log.warn("Skipping IGDB search due to missing OAuth token");
-            return Collections.emptyList();
+        int targetPage = Math.max(1, Math.min(page, 20));
+        if (query == null || query.isBlank()) {
+            return feed(false, targetPage);
         }
 
-        int targetPage = Math.max(1, page);
-        int limit = 20;
-        int offset = (targetPage - 1) * limit;
-        String q = (query == null || query.isBlank()) ? "Zelda" : query;
-
-        try {
-            String body = "search \"" + q.replace("\"", "\\\"") + "\"; "
-                    + "fields name, summary, first_release_date, cover.url, artworks.url, screenshots.url, videos.video_id, platforms.name, genres.name, involved_companies.company.name; "
-                    + "limit " + limit + "; offset " + offset + ";";
-
-            JsonNode response = webClient.post()
-                    .uri(baseUrl + "/games")
-                    .header("Client-ID", clientId)
-                    .header("Authorization", "Bearer " + token)
-                    .bodyValue(body)
-                    .retrieve()
-                    .bodyToMono(JsonNode.class)
-                    .onErrorResume(e -> {
-                        log.error("Error executing IGDB game search: {}", e.getMessage());
-                        return Mono.empty();
-                    })
-                    .block();
-
-            if (response == null || !response.isArray()) {
-                return Collections.emptyList();
-            }
-
-            List<MediaItemDTO> list = new ArrayList<>();
-            for (JsonNode node : response) {
-                list.add(mapGameNodeToDTO(node));
-            }
-            return list;
-        } catch (Exception e) {
-            log.error("Failed to execute IGDB search", e);
-            return Collections.emptyList();
+        String titleQuery = gameQuery(query);
+        String searchTerm = CuratedGames.canonicalTitle(titleQuery).replaceAll("[^\\p{L}\\p{N}]+", " ").strip();
+        if (searchTerm.isEmpty()) {
+            return List.of();
         }
+        JsonNode rows = requestGames("search \"" + searchTerm + "\"; where " + GAME_TYPES + "; limit " + SEARCH_LIMIT + ";");
+        List<MediaItemDTO> candidates = rows == null ? CuratedGames.items().stream()
+                .filter(item -> normalizeTitle(item.getTitle()).contains(normalizeTitle(titleQuery)))
+                .toList() : mapGames(rows);
+        return candidates.stream().sorted(searchOrder(query))
+                .skip((long) (targetPage - 1) * PAGE_SIZE).limit(PAGE_SIZE).toList();
+    }
+
+    public static Comparator<MediaItemDTO> searchOrder(String query) {
+        String title = normalizeTitle(gameQuery(query));
+        return Comparator.comparing((MediaItemDTO item) -> !normalizeTitle(item.getTitle()).equals(title))
+                .thenComparing(AUDIENCE_ORDER);
+    }
+
+    private static String gameQuery(String query) {
+        return switch (normalizeTitle(query)) {
+            case "gtav", "gta5", "grandtheftauto5" -> "Grand Theft Auto V";
+            case "rdr2", "reddeadredemptionii" -> "Red Dead Redemption 2";
+            default -> query;
+        };
+    }
+
+    static String normalizeTitle(String title) {
+        return Normalizer.normalize(title, Normalizer.Form.NFKD).toLowerCase(Locale.ROOT)
+                .replaceAll("[^\\p{L}\\p{N}]", "");
+    }
+
+    public List<MediaItemDTO> blindGames(int page) {
+        return feed(true, Math.max(1, Math.min(page, 5)));
+    }
+
+    private List<MediaItemDTO> feed(boolean blind, int page) {
+        int limit = blind ? BLIND_PAGE_SIZE : PAGE_SIZE;
+        String ratings = blind ? "total_rating >= 80 & total_rating_count >= 100" : "total_rating_count > 50";
+        String query = "where " + GAME_TYPES + " & " + ratings
+                + "; sort total_rating desc; limit " + limit + "; offset " + (page - 1) * limit + ";";
+
+        FeedPage cached = feeds.get(query);
+        if (cached != null && Instant.now().isBefore(cached.expiresAt())) {
+            return mapGames(cached.rows());
+        }
+        JsonNode rows = requestGames(query);
+        if (rows != null && !rows.isEmpty()) {
+            feeds.put(query, new FeedPage(rows, Instant.now().plus(FEED_TTL)));
+            return mapGames(rows);
+        }
+        if (rows == null && cached != null) {
+            return mapGames(cached.rows());
+        }
+        return page == 1 ? CuratedGames.items() : List.of();
     }
 
     public MediaItemDTO fetchGameDetails(String externalId) {
+        if (externalId == null || !externalId.matches("[1-9][0-9]{0,9}")) {
+            return null;
+        }
+        JsonNode rows = requestGames("where id = " + externalId + "; limit 1;");
+        if (rows != null && !rows.isEmpty()) {
+            return mapGame(rows.get(0));
+        }
+        return CuratedGames.items().stream().filter(item -> externalId.equals(item.getExternalId()))
+                .findFirst().orElse(null);
+    }
+
+    private JsonNode requestGames(String query) {
         String token = getBearerToken();
         if (token == null) {
             return null;
         }
 
         try {
-            String body = "where id = " + externalId + "; "
-                    + "fields name, summary, first_release_date, cover.url, artworks.url, screenshots.url, videos.video_id, platforms.name, genres.name, involved_companies.company.name;";
-
-            JsonNode response = webClient.post()
+            JsonNode rows = webClient.post()
                     .uri(baseUrl + "/games")
                     .header("Client-ID", clientId)
-                    .header("Authorization", "Bearer " + token)
-                    .bodyValue(body)
+                    .headers(headers -> headers.setBearerAuth(token))
+                    .contentType(org.springframework.http.MediaType.TEXT_PLAIN)
+                    .bodyValue(FIELDS + query)
                     .retrieve()
                     .bodyToMono(JsonNode.class)
-                    .onErrorResume(e -> {
-                        log.error("Error fetching IGDB game details: {}", e.getMessage());
-                        return Mono.empty();
-                    })
-                    .block();
-
-            if (response == null || !response.isArray() || response.isEmpty()) {
-                return null;
-            }
-
-            return mapGameNodeToDTO(response.get(0));
-        } catch (Exception e) {
-            log.error("Failed to fetch IGDB game details", e);
-            return null;
-        }
-    }
-
-    private MediaItemDTO mapGameNodeToDTO(JsonNode node) {
-        String id = node.path("id").asText();
-        String title = node.path("name").asText("");
-        String summary = node.path("summary").asText(null);
-
-        java.time.LocalDate releaseDate = null;
-        Integer releaseYear = null;
-        if (node.has("first_release_date")) {
-            long unixSeconds = node.get("first_release_date").asLong();
-            releaseYear = Instant.ofEpochSecond(unixSeconds).atZone(java.time.ZoneId.of("UTC")).getYear();
-            releaseDate = Instant.ofEpochSecond(unixSeconds).atZone(java.time.ZoneId.of("UTC")).toLocalDate();
-        }
-
-        String coverUrl = null;
-        if (node.has("cover") && node.get("cover").has("url")) {
-            coverUrl = formatIgdbImageUrl(node.get("cover").get("url").asText(), "t_cover_big");
-        }
-
-        String backdropUrl = null;
-        if (node.has("artworks") && node.get("artworks").isArray() && !node.get("artworks").isEmpty()) {
-            backdropUrl = formatIgdbImageUrl(node.get("artworks").get(0).path("url").asText(), "t_1080p");
-        } else if (node.has("screenshots") && node.get("screenshots").isArray() && !node.get("screenshots").isEmpty()) {
-            backdropUrl = formatIgdbImageUrl(node.get("screenshots").get(0).path("url").asText(), "t_1080p");
-        }
-
-        String trailerUrl = null;
-        if (node.has("videos") && node.get("videos").isArray() && !node.get("videos").isEmpty()) {
-            String videoId = node.get("videos").get(0).path("video_id").asText(null);
-            if (videoId != null && !videoId.isBlank()) {
-                trailerUrl = "https://www.youtube.com/watch?v=" + videoId;
-            }
-        }
-
-        List<String> genres = new ArrayList<>();
-        if (node.has("genres") && node.get("genres").isArray()) {
-            for (JsonNode g : node.get("genres")) {
-                genres.add(g.path("name").asText());
-            }
-        }
-
-        List<String> platforms = new ArrayList<>();
-        if (node.has("platforms") && node.get("platforms").isArray()) {
-            for (JsonNode p : node.get("platforms")) {
-                platforms.add(p.path("name").asText());
-            }
-        }
-
-        List<String> creators = new ArrayList<>();
-        if (node.has("involved_companies") && node.get("involved_companies").isArray()) {
-            for (JsonNode ic : node.get("involved_companies")) {
-                if (ic.has("company")) {
-                    creators.add(ic.get("company").path("name").asText());
+                    .block(REQUEST_TIMEOUT);
+            return rows != null && rows.isArray() ? rows : null;
+        } catch (WebClientResponseException e) {
+            int status = e.getStatusCode().value();
+            if (status == 429) {
+                retryAfter = Instant.now().plusSeconds(30);
+            } else if (status == 401) {
+                synchronized (this) {
+                    if (token.equals(cachedBearerToken)) {
+                        tokenExpiration = Instant.MIN;
+                    }
                 }
             }
+            log.warn("IGDB games request returned HTTP {}", status);
+        } catch (RuntimeException e) {
+            log.warn("IGDB games request failed ({})", e.getClass().getSimpleName());
         }
-
-        return MediaItemDTO.builder()
-                .externalId(id)
-                .mediaType(MediaType.GAME)
-                .title(title)
-                .releaseYear(releaseYear)
-                .releaseDate(releaseDate)
-                .coverImage(coverUrl)
-                .backdropImage(backdropUrl)
-                .description(summary)
-                .trailerUrl(trailerUrl)
-                .creatorsJson(creators)
-                .genresJson(genres)
-                .platformsJson(platforms)
-                .build();
+        return null;
     }
 
-    private String formatIgdbImageUrl(String url, String size) {
-        if (url == null || url.isBlank()) {
-            return null;
+    private List<MediaItemDTO> mapGames(JsonNode rows) {
+        return StreamSupport.stream(rows.spliterator(), false)
+                .filter(row -> row.hasNonNull("id") && row.hasNonNull("name"))
+                .map(this::mapGame).toList();
+    }
+
+    private MediaItemDTO mapGame(JsonNode node) {
+        LocalDate release = node.hasNonNull("first_release_date")
+                ? Instant.ofEpochSecond(node.path("first_release_date").asLong()).atOffset(ZoneOffset.UTC).toLocalDate()
+                : null;
+        String trailer = node.path("videos").path(0).path("video_id").asText("");
+        String summary = node.path("summary").asText("");
+        JsonNode companies = node.path("involved_companies");
+
+        var item = MediaItemDTO.builder()
+                .externalId(node.path("id").asText())
+                .mediaType(MediaType.GAME)
+                .title(node.path("name").asText())
+                .releaseYear(release == null ? null : release.getYear())
+                .releaseDate(release)
+                .coverImage(imageUrl(node.path("cover"), "t_cover_big"))
+                .backdropImage(imageUrl(node.path("screenshots").path(0), "t_screenshot_huge"))
+                .description(summary.isBlank() ? node.path("storyline").asText(null) : summary)
+                .trailerUrl(trailer.matches("[A-Za-z0-9_-]{11}") ? "https://www.youtube.com/watch?v=" + trailer : null)
+                .creatorsJson(names(companies, company -> company.path("developer").asBoolean()
+                        ? company.path("company").path("name").asText() : null))
+                .genresJson(names(node.path("genres"), genre -> genre.path("name").asText()))
+                .platformsJson(names(node.path("platforms"), IgdbService::platformName))
+                .build();
+        item.setPublishersJson(names(companies, company -> company.path("publisher").asBoolean()
+                ? company.path("company").path("name").asText() : null));
+        if (node.hasNonNull("total_rating")) {
+            item.setVoteAverage(node.path("total_rating").asDouble() / 10);
         }
-        if (url.startsWith("//")) {
-            url = "https:" + url;
+        if (node.hasNonNull("total_rating_count")) {
+            item.setVoteCount(node.path("total_rating_count").asInt());
         }
-        return url.replace("t_thumb", size);
+        return item;
+    }
+
+    private static List<String> names(JsonNode nodes, Function<JsonNode, String> mapper) {
+        return StreamSupport.stream(nodes.spliterator(), false).map(mapper)
+                .filter(Objects::nonNull).filter(name -> !name.isBlank()).distinct().toList();
+    }
+
+    private static String platformName(JsonNode platform) {
+        String name = platform.path("name").asText();
+        return switch (name) {
+            case "PC (Microsoft Windows)" -> "PC";
+            case "Nintendo Switch" -> "Switch";
+            case "Xbox One", "Xbox 360" -> name;
+            case "Nintendo Switch 2" -> "Switch 2";
+            case "Xbox Series X|S", "Xbox Series X/S" -> "Xbox Series X|S";
+            default -> platform.path("abbreviation").asText(name);
+        };
+    }
+
+    private static String imageUrl(JsonNode image, String size) {
+        String id = image.path("image_id").asText();
+        return id.isBlank() ? null : "https://images.igdb.com/igdb/image/upload/" + size + "/" + id + ".jpg";
     }
 }

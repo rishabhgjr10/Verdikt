@@ -72,6 +72,10 @@ public class UnifiedMediaSearchService {
         }
     }
 
+    public List<MediaItemDTO> blindGames(int page) {
+        return igdbService.blindGames(page);
+    }
+
     public MediaItemDTO fetchExternalDetails(String externalId, MediaType mediaType) {
         if (externalId == null || mediaType == null) {
             return null;

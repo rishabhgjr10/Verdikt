@@ -414,9 +414,14 @@ export default function MediaDetailPage({
           // shortcut: without ?type= a bare TMDB id is assumed to be a movie; links should carry the type
           const type = MEDIA_TYPES.find((t) => t === typeParam?.toUpperCase()) ?? "MOVIE";
           item = await mediaApi.getByExternalId(type, decodeURIComponent(id).replace(/^tmdb-/, ""));
-          window.history.replaceState(null, "", `/media/${item.id}`);
+          if (type !== "GAME") window.history.replaceState(null, "", `/media/${item.id}`);
         }
         setMediaItem(item);
+        if (item.mediaType === "GAME") {
+          setHeroDetails(null);
+          setCollection(null);
+          setRecommendations([]);
+        }
 
         if (item.id) {
           const revs = await reviewApi.getByMediaId(item.id);
@@ -448,9 +453,10 @@ export default function MediaDetailPage({
             }
           }
 
-          // 2. Query Recommendations
-          const recs = await fetchTmdbRecommendations(item.mediaType, extId);
-          setRecommendations(recs);
+          if (item.mediaType !== "GAME") {
+            const recs = await fetchTmdbRecommendations(item.mediaType, extId);
+            setRecommendations(recs);
+          }
         }
       } catch (err: unknown) {
         console.error("Error loading media details", err);
@@ -721,7 +727,7 @@ export default function MediaDetailPage({
     if (top) {
       return { verdict: top, source: `Community verdict from ${reviews.length} member review${reviews.length === 1 ? "" : "s"}` };
     }
-    const audience = heroDetails
+    const audience = mediaItem.mediaType !== "GAME" && heroDetails
       ? audienceVerdict({ voteAverage: heroDetails.voteAverage, voteCount: heroDetails.voteCount, releaseDate: heroDetails.releaseDate })
       : null;
     if (audience) {
@@ -834,14 +840,18 @@ export default function MediaDetailPage({
                 <TypeIcon className="w-3.5 h-3.5" aria-hidden="true" />
                 {[mediaTypeConfig.label, mediaItem.releaseYear].filter(Boolean).join(" • ")}
               </span>
-              {consensus && (
+              {consensus ? (
                 <span
                   className={`inline-flex items-center px-3 py-1 rounded-full border text-xs font-extrabold uppercase tracking-widest ${CONSENSUS_BADGE[consensus.verdict]}`}
                   title={consensus.source}
                 >
                   {VERDICT_CONFIG[consensus.verdict].label}
                 </span>
-              )}
+              ) : mediaItem.mediaType === "GAME" ? (
+                <span className="rounded-full border border-white/15 bg-white/[0.08] px-3 py-1 text-xs font-semibold text-zinc-200">
+                  Not Rated Yet
+                </span>
+              ) : null}
               {myReview && (
                 <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-white/[0.08] backdrop-blur-md border border-white/[0.12] text-xs text-zinc-200 font-medium">
                   Your verdict:
@@ -870,11 +880,14 @@ export default function MediaDetailPage({
             </h1>
 
             {(() => {
+              const isGame = mediaItem.mediaType === "GAME";
+              const score = isGame ? mediaItem.voteAverage : heroDetails?.voteAverage;
+              const voteCount = isGame ? mediaItem.voteCount : heroDetails?.voteCount;
               const facts = [
-                heroDetails?.voteAverage != null && (
-                  <span key="rating" className="inline-flex items-center gap-1 font-semibold text-white" title={`Audience rating from ${heroDetails.voteCount ?? 0} votes`}>
+                score != null && (
+                  <span key="rating" className="inline-flex items-center gap-1 font-semibold text-white" title={`${isGame ? "IGDB" : "Audience"} rating from ${voteCount ?? 0} votes`}>
                     <Star className="w-4 h-4 fill-amber-400 text-amber-400" aria-hidden="true" />
-                    {heroDetails.voteAverage.toFixed(1)}
+                    {score.toFixed(1)}
                     <span className="sr-only">out of 10</span>
                   </span>
                 ),
@@ -922,12 +935,33 @@ export default function MediaDetailPage({
             {/* Books, games and some series have no TMDB crew, so their creators/author still show */}
             {!heroDetails?.crew.length && mediaItem.creatorsJson && mediaItem.creatorsJson.length > 0 && (
               <p className="text-sm mb-6 truncate" title={mediaItem.creatorsJson.join(", ")}>
-                <span className="text-zinc-500">{mediaItem.mediaType === "BOOK" ? "Author" : "Created by"} </span>
+                <span className="text-zinc-500">{mediaItem.mediaType === "BOOK" ? "Author" : mediaItem.mediaType === "GAME" ? "Developer / Studio" : "Created by"} </span>
                 <span className="text-white font-medium">
                   {mediaItem.creatorsJson.slice(0, 2).join(", ") +
                     (mediaItem.creatorsJson.length > 2 ? ` +${mediaItem.creatorsJson.length - 2}` : "")}
                 </span>
               </p>
+            )}
+
+            {mediaItem.mediaType === "GAME" && (
+              <dl className="mb-6 space-y-3 text-sm">
+                {!!mediaItem.publishersJson?.length && (
+                  <div className="flex flex-wrap gap-x-2">
+                    <dt className="text-zinc-500">Publisher</dt>
+                    <dd className="font-medium text-white">{mediaItem.publishersJson.join(", ")}</dd>
+                  </div>
+                )}
+                {!!mediaItem.platformsJson?.length && (
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <dt className="text-zinc-500">Platforms</dt>
+                    <dd className="flex flex-wrap gap-1.5">
+                      {mediaItem.platformsJson.map((platform) => (
+                        <span key={platform} className="rounded-full border border-white/15 px-2.5 py-1 text-xs text-zinc-200">{platform}</span>
+                      ))}
+                    </dd>
+                  </div>
+                )}
+              </dl>
             )}
 
             {/* Content actions: favorite, save, trailer, verdict */}

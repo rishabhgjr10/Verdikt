@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS media_items (
     description     TEXT            NULL,
     trailer_url     VARCHAR(512)    NULL,
     creators_json   JSON            NULL,
+    publishers_json JSON            NULL,
     genres_json     JSON            NULL,
     platforms_json  JSON            NULL,
 

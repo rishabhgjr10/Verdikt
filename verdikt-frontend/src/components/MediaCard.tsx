@@ -3,6 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import { MediaItem } from "@/types/media";
+import { gameHref } from "@/lib/catalog-navigation";
 import { cardVerdict } from "@/lib/tmdb";
 import { PosterImage } from "@/components/PosterImage";
 import { VERDICT_STYLE as VERDICT_CONFIG } from "@/components/reviews/verdicts";
@@ -22,6 +23,8 @@ export const MediaCard: React.FC<MediaCardProps> = ({ item }) => {
   // Curated books without a Google volume id link to a book search instead
   const cardHref = item.href
     ? item.href
+    : item.mediaType === "GAME"
+    ? gameHref(extId)
     : isUuid
     ? `/media/${item.id}`
     : `/media/external/${item.mediaType}/${encodeURIComponent(extId || "")}`;
@@ -62,7 +65,7 @@ export const MediaCard: React.FC<MediaCardProps> = ({ item }) => {
                 </div>
               </>
             ) : (
-              <span className="text-[10px] font-semibold leading-none text-zinc-300">Not rated yet</span>
+              <span className="text-[10px] font-semibold leading-none text-zinc-300">{item.mediaType === "GAME" ? "Not Rated Yet" : "Not rated yet"}</span>
             )}
           </div>
         )}
@@ -74,7 +77,9 @@ export const MediaCard: React.FC<MediaCardProps> = ({ item }) => {
           {item.title}
         </h3>
         <p className="text-xs text-zinc-400">
-          {item.releaseYear || "TBA"} &bull; {item.mediaType}
+          {item.mediaType === "GAME"
+            ? [item.releaseYear || "TBA", ...(item.platformsJson ?? []).slice(0, 2)].join(" • ")
+            : <>{item.releaseYear || "TBA"} &bull; {item.mediaType}</>}
         </p>
       </div>
     </Link>
