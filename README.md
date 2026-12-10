@@ -1,6 +1,6 @@
 # 🎬 Verdikt | Full-Stack Media Review & Aggregation Platform
 
-[![Live Demo](https://img.shields.io/badge/Live_Demo-verdikt--two.vercel.app-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://verdikt-two.vercel.app/)
+[![Live Demo](https://img.shields.io/badge/Live_Demo-verdiikt.vercel.app-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://verdiikt.vercel.app/)
 [![Backend](https://img.shields.io/badge/Backend-Java_17_%7C_Spring_Boot_3-ED8B00?style=for-the-badge&logo=openjdk&logoColor=white)](#-tech-stack)
 [![Frontend](https://img.shields.io/badge/Frontend-Next.js_14_%7C_React-000000?style=for-the-badge&logo=nextdotjs&logoColor=white)](#-tech-stack)
 [![Docker](https://img.shields.io/badge/Dockerized-Multi--Stage_Builds-2496ED?style=for-the-badge&logo=docker&logoColor=white)](#-tech-stack)
